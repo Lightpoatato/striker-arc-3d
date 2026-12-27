@@ -18,6 +18,7 @@ An AI-generated 3D soccer free-kick and dribbling game built with Three.js, comp
   - **8 Player Skins** with stats, custom portraits, and unique goal celebrations[cite: 5]
   - **10 Skill Moves** with 4 equip slots and ankle-breaker animations[cite: 5]
 - **3D Engine & Physics:** 2-bone IK stretching goalkeeper, wall reactions, 2-axis spin/curve pad, continuous turf-roll physics, and Day/Dusk/Night themes[cite: 5]
+- **Stadium Visuals:** Procedural grass normal and ambient-occlusion maps, PMREM sky lighting, soft shadows, floodlight beams, subtle planar turf reflections, skin scattering, particles, motion blur, and cinematic color grading.
 - **Camera & Replays:** Multi-angle slow-motion replays (Broadcast, Kick Cam, Follow Ball, Behind Goal, GK Stretch), GK POV, and GK Sightline Ray[cite: 5]
 
 ## 🕹️ Controls
