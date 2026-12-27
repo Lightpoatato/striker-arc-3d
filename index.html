@@ -52,16 +52,6 @@
     width: 100%;
     height: 100%;
     touch-action: none;
-    filter: saturate(1.08) contrast(1.035);
-  }
-
-  #motionBlurCanvas {
-    position: fixed;
-    inset: 0;
-    z-index: 2;
-    width: 100%;
-    height: 100%;
-    pointer-events: none;
   }
 
   .hidden {
@@ -1290,7 +1280,6 @@
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/objects/Reflector.js"></script>
 <script>
 (() => {
   'use strict';
@@ -1624,8 +1613,6 @@
     const bx = bc.getContext('2d');
     const rc = document.createElement('canvas'); rc.width = 512; rc.height = 512;
     const rx = rc.getContext('2d');
-    const ac = document.createElement('canvas'); ac.width = 512; ac.height = 512;
-    const ax = ac.getContext('2d');
 
     for (let i = 0; i < 16; i++) {
       dx.fillStyle = i % 2 === 0 ? '#1b7a40' : '#156232';
@@ -1633,11 +1620,6 @@
       rx.fillStyle = i % 2 === 0 ? '#c8c8c8' : '#e2e2e2';
       rx.fillRect(0, i * 32, 512, 32);
     }
-    ax.fillStyle = '#f4f4f4'; ax.fillRect(0, 0, 512, 512);
-    const edgeShade = ax.createRadialGradient(256, 256, 110, 256, 256, 360);
-    edgeShade.addColorStop(0, 'rgba(0,0,0,0)');
-    edgeShade.addColorStop(1, 'rgba(0,0,0,0.18)');
-    ax.fillStyle = edgeShade; ax.fillRect(0, 0, 512, 512);
     bx.fillStyle = '#808080'; bx.fillRect(0, 0, 512, 512);
     for (let i = 0; i < 12000; i++) {
       const gx = Math.random() * 1024, gy = Math.random() * 1024;
@@ -1649,34 +1631,10 @@
       }
     }
     const diff = new THREE.CanvasTexture(dc);
-    const normalCanvas = document.createElement('canvas'); normalCanvas.width = 512; normalCanvas.height = 512;
-    const normalCtx = normalCanvas.getContext('2d');
-    const bumpPixels = bx.getImageData(0, 0, 512, 512).data;
-    const normalImage = normalCtx.createImageData(512, 512);
-    for (let y = 0; y < 512; y++) {
-      for (let x = 0; x < 512; x++) {
-        const left = ((y * 512 + (x + 511) % 512) * 4);
-        const right = ((y * 512 + (x + 1) % 512) * 4);
-        const up = ((((y + 511) % 512) * 512 + x) * 4);
-        const down = ((((y + 1) % 512) * 512 + x) * 4);
-        const slopeX = (bumpPixels[right] - bumpPixels[left]) / 255;
-        const slopeY = (bumpPixels[down] - bumpPixels[up]) / 255;
-        let nx = -slopeX * 2.4, ny = -slopeY * 2.4, nz = 1;
-        const length = Math.hypot(nx, ny, nz);
-        nx /= length; ny /= length; nz /= length;
-        const i = (y * 512 + x) * 4;
-        normalImage.data[i] = (nx * 0.5 + 0.5) * 255;
-        normalImage.data[i + 1] = (ny * 0.5 + 0.5) * 255;
-        normalImage.data[i + 2] = (nz * 0.5 + 0.5) * 255;
-        normalImage.data[i + 3] = 255;
-      }
-    }
-    normalCtx.putImageData(normalImage, 0, 0);
-    const normal = new THREE.CanvasTexture(normalCanvas);
+    const bump = new THREE.CanvasTexture(bc);
     const rough = new THREE.CanvasTexture(rc);
-    const ao = new THREE.CanvasTexture(ac);
-    [diff, normal, rough, ao].forEach(t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(1, 2); });
-    return { diff, normal, rough, ao };
+    [diff, bump, rough].forEach(t => { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(1, 2); });
+    return { diff, bump, rough };
   }
 
   function createDirtPatchTexture() {
@@ -1702,16 +1660,11 @@
   }
 
   function createSkyDomeTexture(topHex, midHex, botHex) {
-    const c = document.createElement('canvas'); c.width = 256; c.height = 512;
+    const c = document.createElement('canvas'); c.width = 32; c.height = 256;
     const x = c.getContext('2d');
-    const g = x.createLinearGradient(0, 0, 0, 512);
+    const g = x.createLinearGradient(0, 0, 0, 256);
     g.addColorStop(0, topHex); g.addColorStop(0.55, midHex); g.addColorStop(1, botHex);
-    x.fillStyle = g; x.fillRect(0, 0, 256, 512);
-    const haze = x.createRadialGradient(188, 350, 4, 188, 350, 180);
-    haze.addColorStop(0, 'rgba(255,244,220,0.26)');
-    haze.addColorStop(0.42, 'rgba(255,222,185,0.10)');
-    haze.addColorStop(1, 'rgba(255,220,190,0)');
-    x.fillStyle = haze; x.fillRect(0, 0, 256, 512);
+    x.fillStyle = g; x.fillRect(0, 0, 32, 256);
     return new THREE.CanvasTexture(c);
   }
 
@@ -1817,24 +1770,15 @@
      ========================================================================= */
   const container = document.getElementById('webglContainer');
   let renderer, scene, camera, pmrem;
-  let motionBlurCanvas, motionBlurContext;
   try {
     renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.outputEncoding = THREE.sRGBEncoding;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.12;
     container.appendChild(renderer.domElement);
-    motionBlurCanvas = document.createElement('canvas');
-    motionBlurCanvas.id = 'motionBlurCanvas';
-    const motionScale = Math.min(window.devicePixelRatio || 1, 1.25);
-    motionBlurCanvas.width = Math.round(window.innerWidth * motionScale);
-    motionBlurCanvas.height = Math.round(window.innerHeight * motionScale);
-    document.body.appendChild(motionBlurCanvas);
-    motionBlurContext = motionBlurCanvas.getContext('2d');
 
     scene = new THREE.Scene();
     camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 280);
@@ -1908,27 +1852,9 @@
   const pitchMaps = createPitchMaps();
   const pitchMesh = new THREE.Mesh(
     new THREE.PlaneGeometry(88, 102),
-    new THREE.MeshStandardMaterial({ map: pitchMaps.diff, normalMap: pitchMaps.normal, normalScale: new THREE.Vector2(0.36, 0.36), aoMap: pitchMaps.ao, aoMapIntensity: 0.52, roughnessMap: pitchMaps.rough, roughness: 0.92, metalness: 0.02 })
+    new THREE.MeshStandardMaterial({ map: pitchMaps.diff, bumpMap: pitchMaps.bump, bumpScale: 0.03, roughnessMap: pitchMaps.rough, roughness: 0.92, metalness: 0.02 })
   );
-  pitchMesh.geometry.setAttribute('uv2', new THREE.BufferAttribute(pitchMesh.geometry.attributes.uv.array, 2));
   pitchMesh.rotation.x = -Math.PI / 2; pitchMesh.position.set(0, 0, 14); pitchMesh.receiveShadow = true; scene.add(pitchMesh);
-
-  // A small wet-turf patch adds a restrained real-time planar reflection.
-  const wetPatchGeometry = new THREE.CircleGeometry(4.2, 48);
-  const wetPatch = THREE.Reflector
-    ? new THREE.Reflector(wetPatchGeometry, {
-      clipBias: 0.003,
-      textureWidth: 512,
-      textureHeight: 512,
-      color: 0x71838a
-    })
-    : new THREE.Mesh(wetPatchGeometry, new THREE.MeshStandardMaterial({ color: 0x71838a, metalness: 0.55, roughness: 0.24, transparent: true, opacity: 0.15 }));
-  wetPatch.rotation.x = -Math.PI / 2;
-  wetPatch.position.set(0, 0.018, 0.8);
-  wetPatch.material.transparent = true;
-  wetPatch.material.opacity = 0.15;
-  wetPatch.material.depthWrite = false;
-  scene.add(wetPatch);
 
   // Subtle worn goalmouth & penalty dirt patches
   const dirtMat = new THREE.MeshBasicMaterial({ map: createDirtPatchTexture(), transparent: true, depthWrite: false });
@@ -2169,15 +2095,7 @@
 
   function createSculptedRig(opts) {
     const root = new THREE.Group();
-    const skinMat = new THREE.MeshPhysicalMaterial({ map: createSkinTexture(opts.skinHex, opts.stubble), roughness: 0.56, clearcoat: 0.08, clearcoatRoughness: 0.52 });
-    skinMat.onBeforeCompile = shader => {
-      shader.fragmentShader = shader.fragmentShader.replace(
-        '#include <lights_fragment_end>',
-        '#include <lights_fragment_end>\n' +
-        'float skinScatter = pow(1.0 - max(dot(geometry.normal, geometry.viewDir), 0.0), 2.0);\n' +
-        'totalEmissiveRadiance += vec3(0.022, 0.006, 0.002) * skinScatter;'
-      );
-    };
+    const skinMat = new THREE.MeshStandardMaterial({ map: createSkinTexture(opts.skinHex, opts.stubble), roughness: 0.58 });
     const jMaps = createWovenJerseyMaps(opts.jersey);
     const jerseyMat = new THREE.MeshStandardMaterial({ map: jMaps.diff, bumpMap: jMaps.bump, bumpScale: 0.012, roughness: 0.62, metalness: 0.06 });
     const shortMat = new THREE.MeshStandardMaterial({ color: opts.shortsColor, roughness: 0.65 });
@@ -4116,9 +4034,6 @@
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
-    const motionScale = Math.min(window.devicePixelRatio || 1, 1.25);
-    motionBlurCanvas.width = Math.round(window.innerWidth * motionScale);
-    motionBlurCanvas.height = Math.round(window.innerHeight * motionScale);
   });
 
   /* =========================================================================
@@ -5200,21 +5115,6 @@
     }
 
     renderer.render(scene, camera);
-    const motionSpeed = game.sim.vel.length();
-    if (motionBlurContext && (game.phase === 'flight' || game.phase === 'replay') && motionSpeed > 12) {
-      const blur = clamp((motionSpeed - 12) / 38, 0, 1);
-      motionBlurContext.globalCompositeOperation = 'destination-out';
-      motionBlurContext.fillStyle = `rgba(0,0,0,0.52)`;
-      motionBlurContext.fillRect(0, 0, motionBlurCanvas.width, motionBlurCanvas.height);
-      motionBlurContext.globalCompositeOperation = 'source-over';
-      motionBlurContext.globalAlpha = 0.025 + blur * 0.055;
-      motionBlurContext.filter = `blur(${blur * 1.8}px)`;
-      motionBlurContext.drawImage(renderer.domElement, 0, 0, motionBlurCanvas.width, motionBlurCanvas.height);
-      motionBlurContext.filter = 'none';
-      motionBlurContext.globalAlpha = 1;
-    } else if (motionBlurContext) {
-      motionBlurContext.clearRect(0, 0, motionBlurCanvas.width, motionBlurCanvas.height);
-    }
   }
 
   requestAnimationFrame(animate);
