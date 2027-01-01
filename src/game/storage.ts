@@ -27,6 +27,11 @@ export function loadSave(): SaveData {
         Array.isArray(parsed.unlockedSkins) && parsed.unlockedSkins.length > 0
           ? parsed.unlockedSkins
           : [...DEFAULT_SAVE.unlockedSkins],
+      leftHanded: Boolean(parsed.leftHanded),
+      stats: {
+        ...DEFAULT_SAVE.stats,
+        ...(parsed.stats ?? {}),
+      },
     };
   } catch {
     return structuredClone(DEFAULT_SAVE);
