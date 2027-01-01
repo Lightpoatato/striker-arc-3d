@@ -185,4 +185,44 @@ export class AudioFX {
     osc.start(t);
     osc.stop(t + 0.22);
   }
+
+  private ambientGain: GainNode | null = null;
+  private ambientStarted = false;
+
+  public ensureAmbient(): void {
+    const ctx = this.getCtx();
+    if (!ctx || this.ambientStarted) {
+      if (this.ambientGain && this.ctx) {
+        this.ambientGain.gain.setTargetAtTime(this.enabled ? 0.028 : 0, this.ctx.currentTime, 0.2);
+      }
+      return;
+    }
+    this.ambientStarted = true;
+    const buf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) {
+      d[i] = Math.random() * 2 - 1;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 340;
+    filter.Q.value = 0.7;
+    const gain = ctx.createGain();
+    gain.gain.value = this.enabled ? 0.028 : 0;
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start();
+    this.ambientGain = gain;
+  }
+
+  public setEnabled(enabled: boolean): void {
+    this.enabled = enabled;
+    if (this.ambientGain && this.ctx) {
+      this.ambientGain.gain.setTargetAtTime(enabled ? 0.028 : 0, this.ctx.currentTime, 0.15);
+    }
+  }
 }
