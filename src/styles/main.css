@@ -139,6 +139,30 @@ body,
   gap: 12px;
 }
 
+.hud-bottom.left-handed {
+  flex-direction: row-reverse;
+}
+
+.swatch-row {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  margin-bottom: 2px;
+}
+
+.swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+}
+
+.stat-value {
+  font-size: 20px;
+  font-weight: 900;
+  color: var(--gold);
+}
+
 .fk-panel {
   pointer-events: auto;
   background: var(--panel);
