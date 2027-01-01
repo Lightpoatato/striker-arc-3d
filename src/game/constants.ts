@@ -259,6 +259,16 @@ export const DEFAULT_SAVE: SaveData = {
   equippedSkin: 'messi',
   timeOfDay: 'night',
   soundEnabled: true,
+  leftHanded: false,
+  stats: {
+    goals: 0,
+    shots: 0,
+    savesAgainst: 0,
+    topBins: 0,
+    ankleBreakers: 0,
+    bestStreak: 0,
+    maxShotKmh: 0,
+  },
 };
 
 export function getSkillMove(id: string): SkillMoveDef {
