@@ -46,6 +46,7 @@ interface Defender {
   stunTimer: number;
   speed: number;
   homeOffsetX: number;
+  role: 'press' | 'jockey';
 }
 
 interface ReplayFrame {
@@ -101,6 +102,8 @@ export class GameEngine {
     active: false,
     bounces: 0,
   };
+  private prevBallPos = new THREE.Vector3(0, BALL_RADIUS, 20);
+  private dribbleRing: THREE.Mesh;
 
   private mode: GameMode = 'gauntlet';
   private phase: HudSnapshot['phase'] = 'aim';
@@ -126,6 +129,9 @@ export class GameEngine {
   private celebrateTimer = 0;
   private shakeTime = 0;
   private shakeIntensity = 0;
+  private hitstopTimer = 0;
+  private paused = false;
+  private ankleCombo = 0;
 
   // Dribble & Shoot state
   private moveInput = { x: 0, y: 0 };
@@ -222,6 +228,15 @@ export class GameEngine {
     );
     this.gkRayLine.visible = false;
     this.scene.add(this.gkRayLine);
+
+    this.dribbleRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.62, 0.72, 28),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.45 })
+    );
+    this.dribbleRing.rotation.x = -Math.PI / 2;
+    this.dribbleRing.position.y = 0.03;
+    this.dribbleRing.visible = false;
+    this.scene.add(this.dribbleRing);
 
     const skin = getPlayerSkin(this.save.equippedSkin);
     this.kicker = createSculptedRig({
@@ -335,15 +350,46 @@ export class GameEngine {
 
   public beginCharge(): void {
     this.audio.unlock();
+    this.audio.ensureAmbient();
+    if (this.paused) return;
     if (this.phase !== 'aim' && this.phase !== 'dribble') return;
     this.isCharging = true;
     this.power = 0.08;
     this.powerDir = 1;
   }
 
+  public togglePause(): void {
+    this.paused = !this.paused;
+    this.emitHud();
+  }
+
+  public isPaused(): boolean {
+    return this.paused;
+  }
+
+  public toggleLeftHanded(): void {
+    this.save.leftHanded = !this.save.leftHanded;
+    persistSave(this.save);
+    this.emitHud();
+  }
+
+  private vibrate(pattern: number | number[]): void {
+    try {
+      navigator.vibrate?.(pattern);
+    } catch {
+      // ignore unsupported devices
+    }
+  }
+
   public releaseCharge(): void {
     if (!this.isCharging) return;
     this.isCharging = false;
+    if (this.phase === 'dribble') {
+      this.dribbleRing.visible = true;
+    } else {
+      this.dribbleRing.visible = false;
+    }
+
     if (this.phase === 'aim') {
       this.phase = 'runup';
       this.runupTimer = 0.28;
@@ -404,14 +450,22 @@ export class GameEngine {
 
     for (const d of this.defenders) {
       if (d.stunTimer <= 0 && d.pos.distanceTo(this.playerPos) < 3.8) {
-        d.stunTimer = 2.1;
+        d.stunTimer = d.role === 'press' ? 2.4 : 1.9;
         d.rig.dizzyGroup.visible = true;
-        this.save.coins += def.bonusCoins;
-        this.score += def.bonusCoins * 2;
+        this.ankleCombo += 1;
+        this.save.stats.ankleBreakers += 1;
+        const bonus = def.bonusCoins * this.ankleCombo;
+        this.save.coins += bonus;
+        this.score += bonus * 2;
         persistSave(this.save);
         this.audio.playAnkleBreaker();
+        this.vibrate([25, 30, 45]);
         this.spawnBurst(d.pos.clone().add(new THREE.Vector3(0, 1.5, 0)), 0x38bdf8, 12);
-        this.setBanner('ANKLE BREAKER!', `${def.name} +${def.bonusCoins} coins`, 'bonus');
+        this.setBanner(
+          this.ankleCombo > 1 ? `COMBO x${this.ankleCombo}!` : 'ANKLE BREAKER!',
+          `${def.name} +${bonus} coins`,
+          'bonus'
+        );
       }
     }
   }
@@ -436,7 +490,7 @@ export class GameEngine {
 
   public toggleSound(): void {
     this.save.soundEnabled = !this.save.soundEnabled;
-    this.audio.enabled = this.save.soundEnabled;
+    this.audio.setEnabled(this.save.soundEnabled);
     persistSave(this.save);
     this.emitHud();
   }
@@ -525,6 +579,7 @@ export class GameEngine {
     this.celebrateTimer = 0;
     this.activeSkill = null;
     this.activeSkillTimer = 0;
+    this.ankleCombo = 0;
     this.power = 0;
     this.isCharging = false;
     this.trailPoints = [];
@@ -623,8 +678,9 @@ export class GameEngine {
         rig,
         pos,
         stunTimer: 0,
-        speed: 3.1 + Math.min(this.round * 0.25, 1.5),
+        speed: i === 0 ? 3.25 + Math.min(this.round * 0.22, 1.4) : 2.95 + Math.min(this.round * 0.2, 1.2),
         homeOffsetX: (i - (count - 1) / 2) * 2.2,
+        role: i === 0 ? 'press' : 'jockey',
       });
     }
   }
@@ -667,12 +723,18 @@ export class GameEngine {
     this.ball.active = true;
     this.ball.bounces = 0;
     this.shotSpeedKmh = Math.round(vel.length() * 3.6);
+    this.save.stats.shots += 1;
+    if (this.shotSpeedKmh > this.save.stats.maxShotKmh) {
+      this.save.stats.maxShotKmh = this.shotSpeedKmh;
+    }
+    this.prevBallPos.set(this.ball.pos.x, this.ball.pos.y, this.ball.pos.z);
     this.replayFrames = [];
     this.trailPoints = [new THREE.Vector3(this.ball.pos.x, this.ball.pos.y, this.ball.pos.z)];
     this.trailMat.color.set(power >= SWEET_SPOT_MIN && power <= SWEET_SPOT_MAX ? 0x4ade80 : 0x38bdf8);
     this.trailLine.visible = true;
     this.phase = 'flight';
     this.audio.playKick(power);
+    this.vibrate(30);
 
     for (const w of this.wall) {
       if (w.willJump) w.jumpPhase = 0.01;
@@ -705,24 +767,43 @@ export class GameEngine {
 
     if (outcome === 'goal') {
       this.streak += 1;
-      const pts = 100 + this.streak * 25;
+      this.save.stats.goals += 1;
+      if (this.streak > this.save.stats.bestStreak) this.save.stats.bestStreak = this.streak;
+
+      const isTopBins = Math.abs(bp.x) > GOAL_HALF_W - 1.15 && bp.y > GOAL_HEIGHT - 0.85;
+      if (isTopBins) {
+        this.save.stats.topBins += 1;
+        this.hitstopTimer = 0.08;
+      }
+
+      const comboMult = this.mode === 'dribble_shoot' && this.ankleCombo > 0 ? 1 + this.ankleCombo * 0.5 : 1;
+      const pts = Math.round((100 + this.streak * 25 + (isTopBins ? 75 : 0)) * comboMult);
       this.score += pts;
-      const coinsEarned = 35 + this.streak * 10;
+      const coinsEarned = Math.round((35 + this.streak * 10 + (isTopBins ? 25 : 0)) * comboMult);
       this.save.coins += coinsEarned;
       this.celebrateTimer = 2.0;
       this.audio.playGoalCheer();
-      this.spawnBurst(bp, 0x4ade80, 22);
-      this.setBanner('GOAL!', bonusText || `+${pts} pts · +${coinsEarned} coins`, 'goal');
+      this.vibrate([40, 30, 60]);
+      this.spawnBurst(bp, isTopBins ? 0xfacc15 : 0x4ade80, isTopBins ? 30 : 22);
+      this.setBanner(
+        isTopBins ? 'TOP BINS!' : 'GOAL!',
+        bonusText || `+${pts} pts · +${coinsEarned} coins`,
+        'goal'
+      );
     } else if (outcome === 'save') {
       this.streak = 0;
+      this.save.stats.savesAgainst += 1;
       this.audio.playSave();
+      this.vibrate(25);
       this.setBanner('SAVED!', 'Keeper got a hand on it', 'save');
     } else if (outcome === 'post') {
       this.streak = 0;
+      this.hitstopTimer = 0.05;
       this.shakeTime = 0.32;
       this.shakeIntensity = 0.26;
       this.spawnBurst(bp, 0xfacc15, 16);
       this.audio.playPost();
+      this.vibrate([50, 20, 30]);
       this.setBanner('OFF THE POST!', 'So close!', 'post');
     } else {
       this.streak = 0;
@@ -748,16 +829,23 @@ export class GameEngine {
     this.rafId = requestAnimationFrame(this.loop);
     const frameDt = Math.min(0.05, (now - this.lastTime) / 1000);
     this.lastTime = now;
-    this.elapsed += frameDt;
 
-    this.accumulator += frameDt;
-    while (this.accumulator >= FIXED_DT) {
-      this.fixedUpdate(FIXED_DT);
-      this.accumulator -= FIXED_DT;
+    if (!this.paused) {
+      this.elapsed += frameDt;
+      if (this.hitstopTimer > 0) {
+        this.hitstopTimer = Math.max(0, this.hitstopTimer - frameDt);
+      } else {
+        this.accumulator += frameDt;
+        while (this.accumulator >= FIXED_DT) {
+          this.fixedUpdate(FIXED_DT);
+          this.accumulator -= FIXED_DT;
+        }
+      }
+      this.stadium.updateNet(frameDt);
+      this.stadium.updateAtmosphere(this.elapsed);
+      this.updateParticles(frameDt);
     }
 
-    this.stadium.updateNet(frameDt);
-    this.updateParticles(frameDt);
     this.updateCamera(frameDt);
     this.renderer.render(this.scene, this.camera);
 
@@ -814,6 +902,12 @@ export class GameEngine {
       }
     }
 
+    if (this.phase === 'dribble') {
+      this.dribbleRing.visible = true;
+    } else {
+      this.dribbleRing.visible = false;
+    }
+
     if (this.phase === 'aim') {
       this.aimReticle.visible = true;
       this.aimReticle.position.set(this.aimPoint.x, this.aimPoint.y, 0.04);
@@ -844,6 +938,7 @@ export class GameEngine {
     }
 
     if (this.phase === 'flight') {
+      this.prevBallPos.set(this.ball.pos.x, this.ball.pos.y, this.ball.pos.z);
       stepBallPhysics(this.ball, dt);
       this.ballMesh.position.set(this.ball.pos.x, this.ball.pos.y, this.ball.pos.z);
       this.ballMesh.rotation.x -= this.ball.vel.z * dt * 2.1;
@@ -1014,10 +1109,18 @@ export class GameEngine {
       return;
     }
 
-    if (Math.abs(bp.z) < 0.28) {
-      const hitLeft = Math.abs(bp.x + GOAL_HALF_W) < BALL_RADIUS + POST_RADIUS && bp.y <= GOAL_HEIGHT + POST_RADIUS;
-      const hitRight = Math.abs(bp.x - GOAL_HALF_W) < BALL_RADIUS + POST_RADIUS && bp.y <= GOAL_HEIGHT + POST_RADIUS;
-      const hitBar = Math.abs(bp.y - GOAL_HEIGHT) < BALL_RADIUS + POST_RADIUS && Math.abs(bp.x) <= GOAL_HALF_W + POST_RADIUS;
+    // Swept check across goal plane z = 0 to prevent fast-shot tunneling
+    const crossedGoal = this.prevBallPos.z >= 0 && bp.z < 0;
+    let planeHit = bp;
+    if (crossedGoal && Math.abs(this.prevBallPos.z - bp.z) > 1e-5) {
+      const frac = this.prevBallPos.z / (this.prevBallPos.z - bp.z);
+      planeHit = new THREE.Vector3().lerpVectors(this.prevBallPos, bp, frac);
+    }
+
+    if (crossedGoal || Math.abs(bp.z) < 0.28) {
+      const hitLeft = Math.abs(planeHit.x + GOAL_HALF_W) < BALL_RADIUS + POST_RADIUS && planeHit.y <= GOAL_HEIGHT + POST_RADIUS;
+      const hitRight = Math.abs(planeHit.x - GOAL_HALF_W) < BALL_RADIUS + POST_RADIUS && planeHit.y <= GOAL_HEIGHT + POST_RADIUS;
+      const hitBar = Math.abs(planeHit.y - GOAL_HEIGHT) < BALL_RADIUS + POST_RADIUS && Math.abs(planeHit.x) <= GOAL_HALF_W + POST_RADIUS;
       if (hitLeft || hitRight || hitBar) {
         this.ball.vel.z = -this.ball.vel.z * 0.6;
         this.finishShot('post');
@@ -1025,7 +1128,7 @@ export class GameEngine {
       }
     }
 
-    if (bp.z < 0 && Math.abs(bp.x) < GOAL_HALF_W && bp.y < GOAL_HEIGHT) {
+    if (bp.z < 0 && Math.abs(planeHit.x) < GOAL_HALF_W && planeHit.y < GOAL_HEIGHT) {
       this.audio.playNet();
       this.stadium.impulseNet(bp.x, bp.y, this.ball.vel.x, this.ball.vel.y, this.ball.vel.z);
 
@@ -1128,6 +1231,9 @@ export class GameEngine {
       this.trailLine.geometry.setFromPoints(this.trailPoints);
     }
 
+    this.dribbleRing.visible = true;
+    this.dribbleRing.position.set(this.playerPos.x, 0.03, this.playerPos.z);
+
     for (const d of this.defenders) {
       if (d.stunTimer > 0) {
         d.stunTimer -= dt;
@@ -1135,16 +1241,21 @@ export class GameEngine {
         if (d.stunTimer <= 0) d.rig.dizzyGroup.visible = false;
         continue;
       }
-      const toPlayer = new THREE.Vector3().subVectors(this.playerPos, d.pos);
-      const dist = toPlayer.length();
-      if (dist > 0.25) {
-        toPlayer.normalize();
-        d.pos.addScaledVector(toPlayer, d.speed * dt);
+      // Press defender runs straight at player; Jockey defender cuts off the shooting lane toward goal
+      const targetPos =
+        d.role === 'jockey'
+          ? new THREE.Vector3(this.playerPos.x * 0.55 + d.homeOffsetX * 0.35, 0, Math.max(8, this.playerPos.z - 4.2))
+          : this.playerPos;
+      const toTarget = new THREE.Vector3().subVectors(targetPos, d.pos);
+      const distToTarget = toTarget.length();
+      if (distToTarget > 0.25) {
+        toTarget.normalize();
+        d.pos.addScaledVector(toTarget, d.speed * dt);
         d.rig.root.position.copy(d.pos);
         d.rig.root.lookAt(this.playerPos.x, 0, this.playerPos.z);
         d.rig.root.rotateY(Math.PI);
       }
-      if (dist < 0.85 && !this.activeSkill) {
+      if (d.pos.distanceTo(this.playerPos) < 0.85 && !this.activeSkill) {
         this.finishShot('save');
         return;
       }
