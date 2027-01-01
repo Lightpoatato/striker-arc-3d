@@ -57,6 +57,16 @@ export interface PlayerSkinDef {
   celebrationName: string;
 }
 
+export interface CareerStats {
+  goals: number;
+  shots: number;
+  savesAgainst: number;
+  topBins: number;
+  ankleBreakers: number;
+  bestStreak: number;
+  maxShotKmh: number;
+}
+
 export interface SaveData {
   coins: number;
   bestScores: Record<GameMode, number>;
@@ -66,6 +76,8 @@ export interface SaveData {
   equippedSkin: string;
   timeOfDay: TimeOfDay;
   soundEnabled: boolean;
+  leftHanded: boolean;
+  stats: CareerStats;
 }
 
 export interface Vec3 {
