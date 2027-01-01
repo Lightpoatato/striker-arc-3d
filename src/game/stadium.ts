@@ -29,6 +29,8 @@ export class Stadium {
   public netVelocities!: Float32Array;
   public targets: TargetMesh[] = [];
   public ledBoards: THREE.Mesh[] = [];
+  private crowdMesh!: THREE.InstancedMesh;
+  private ledColors = [0x0ea5e9, 0x22c55e, 0xf59e0b, 0x6366f1];
 
   constructor() {
     this.buildSkyAndLights();
@@ -36,6 +38,19 @@ export class Stadium {
     this.buildGoal();
     this.buildStands();
     this.buildTargets();
+  }
+
+  public updateAtmosphere(elapsed: number): void {
+    // Animate LED ad board color wave
+    for (let i = 0; i < this.ledBoards.length; i++) {
+      const mat = this.ledBoards[i].material as THREE.MeshBasicMaterial;
+      const idx = (i + Math.floor(elapsed * 0.9)) % this.ledColors.length;
+      mat.color.setHex(this.ledColors[idx]);
+    }
+    // Subtle crowd bounce
+    if (this.crowdMesh) {
+      this.crowdMesh.position.y = Math.sin(elapsed * 2.1) * 0.04;
+    }
   }
 
   private buildSkyAndLights(): void {
@@ -266,8 +281,30 @@ export class Stadium {
       this.group.add(sideStand);
     }
 
+    // Instanced crowd silhouettes in the back stand (lightweight, single draw call)
+    const crowdGeo = new THREE.BoxGeometry(0.42, 0.85, 0.35);
+    const crowdMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const count = 240;
+    this.crowdMesh = new THREE.InstancedMesh(crowdGeo, crowdMat, count);
+    const dummy = new THREE.Object3D();
+    const palette = [0x38bdf8, 0xf8fafc, 0xef4444, 0xfacc15, 0x22c55e, 0x64748b];
+    const tmpColor = new THREE.Color();
+    for (let i = 0; i < count; i++) {
+      const row = Math.floor(i / 48);
+      const col = i % 48;
+      dummy.position.set(-30 + col * 1.28 + (Math.random() - 0.5) * 0.35, 2.2 + row * 1.85, -8.3 - row * 0.9);
+      dummy.scale.set(0.85 + Math.random() * 0.3, 0.8 + Math.random() * 0.35, 1);
+      dummy.updateMatrix();
+      this.crowdMesh.setMatrixAt(i, dummy.matrix);
+      tmpColor.setHex(palette[Math.floor(Math.random() * palette.length)]);
+      this.crowdMesh.setColorAt(i, tmpColor);
+    }
+    this.crowdMesh.instanceMatrix.needsUpdate = true;
+    if (this.crowdMesh.instanceColor) this.crowdMesh.instanceColor.needsUpdate = true;
+    this.group.add(this.crowdMesh);
+
     // LED ad boards behind goal
-    const ledColors = [0x0ea5e9, 0x22c55e, 0xf59e0b, 0x6366f1];
+    const ledColors = this.ledColors;
     for (let i = 0; i < 4; i++) {
       const led = new THREE.Mesh(
         new THREE.BoxGeometry(14, 1.05, 0.2),
