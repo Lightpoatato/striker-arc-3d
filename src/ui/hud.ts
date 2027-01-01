@@ -5,7 +5,7 @@ import { GameMode, HudSnapshot, ReplayCamera, TimeOfDay } from '../game/types';
 export class HudController {
   private root: HTMLElement;
   private engine: GameEngine;
-  private shopTab: 'skills' | 'skins' = 'skills';
+  private shopTab: 'skills' | 'skins' | 'stats' = 'skills';
   private selectedSlot = 0;
   private shopOpen = false;
   private bannerTimeout = 0;
@@ -71,6 +71,8 @@ export class HudController {
           <button class="btn" id="btn-sky">Sky</button>
           <button class="btn" id="btn-replay">Replay</button>
           <button class="btn" id="btn-sound">SFX</button>
+          <button class="btn" id="btn-hand">Hand</button>
+          <button class="btn" id="btn-pause">Pause</button>
         </div>
       </div>
 
@@ -154,13 +156,22 @@ export class HudController {
         </div>
       </div>
 
+      <div class="gameover-overlay hidden" id="pause-overlay">
+        <div class="gameover-card">
+          <h2>PAUSED</h2>
+          <button class="btn active" id="btn-resume" style="padding:10px;font-size:14px">RESUME</button>
+          <button class="btn" id="btn-pause-restart" style="padding:10px;font-size:14px">RESTART</button>
+        </div>
+      </div>
+
       <div class="modal-backdrop" id="locker-modal">
         <div class="modal">
           <div class="modal-header">
-            <div style="display:flex;gap:8px;align-items:center">
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
               <strong style="font-size:16px">LOCKER & SHOP</strong>
               <button class="btn active" id="tab-skills">Skill Moves</button>
               <button class="btn" id="tab-skins">Player Skins</button>
+              <button class="btn" id="tab-stats">Stats</button>
             </div>
             <button class="btn" id="btn-close-locker">Close</button>
           </div>
@@ -221,6 +232,23 @@ export class HudController {
     this.root.querySelector('#btn-replay')!.addEventListener('click', () => this.engine.startReplay());
     this.root.querySelector('#btn-exit-replay')!.addEventListener('click', () => this.engine.stopReplay());
     this.root.querySelector('#btn-sound')!.addEventListener('click', () => this.engine.toggleSound());
+    this.root.querySelector('#btn-hand')!.addEventListener('click', () => {
+      this.engine.toggleLeftHanded();
+      this.root.querySelector('.hud-bottom')!.classList.toggle('left-handed', this.engine.save.leftHanded);
+    });
+    const pauseOverlay = this.root.querySelector('#pause-overlay')!;
+    const syncPause = () => {
+      this.engine.togglePause();
+      pauseOverlay.classList.toggle('hidden', !this.engine.isPaused());
+    };
+    this.root.querySelector('#btn-pause')!.addEventListener('click', syncPause);
+    this.root.querySelector('#btn-resume')!.addEventListener('click', syncPause);
+    this.root.querySelector('#btn-pause-restart')!.addEventListener('click', () => {
+      if (this.engine.isPaused()) this.engine.togglePause();
+      pauseOverlay.classList.add('hidden');
+      this.engine.restartCurrentMode();
+    });
+    this.root.querySelector('.hud-bottom')!.classList.toggle('left-handed', this.engine.save.leftHanded);
 
     const skyOrder: TimeOfDay[] = ['night', 'dusk', 'day'];
     this.root.querySelector('#btn-sky')!.addEventListener('click', () => {
@@ -343,20 +371,18 @@ export class HudController {
     // Shop tabs
     const tabSkills = this.root.querySelector('#tab-skills') as HTMLButtonElement;
     const tabSkins = this.root.querySelector('#tab-skins') as HTMLButtonElement;
-    tabSkills.addEventListener('click', () => {
-      this.shopTab = 'skills';
-      tabSkills.classList.add('active');
-      tabSkins.classList.remove('active');
-      this.slotPicker.classList.remove('hidden');
+    const tabStats = this.root.querySelector('#tab-stats') as HTMLButtonElement;
+    const setTab = (tab: 'skills' | 'skins' | 'stats') => {
+      this.shopTab = tab;
+      tabSkills.classList.toggle('active', tab === 'skills');
+      tabSkins.classList.toggle('active', tab === 'skins');
+      tabStats.classList.toggle('active', tab === 'stats');
+      this.slotPicker.classList.toggle('hidden', tab !== 'skills');
       this.renderShop();
-    });
-    tabSkins.addEventListener('click', () => {
-      this.shopTab = 'skins';
-      tabSkins.classList.add('active');
-      tabSkills.classList.remove('active');
-      this.slotPicker.classList.add('hidden');
-      this.renderShop();
-    });
+    };
+    tabSkills.addEventListener('click', () => setTab('skills'));
+    tabSkins.addEventListener('click', () => setTab('skins'));
+    tabStats.addEventListener('click', () => setTab('stats'));
 
     // Pointer aim on canvas
     const canvas = document.getElementById('game-canvas')!;
@@ -434,12 +460,18 @@ export class HudController {
           this.renderShop();
         });
       });
-    } else {
+    } else if (this.shopTab === 'skins') {
       this.shopGrid.innerHTML = PLAYER_SKINS.map((s) => {
         const owned = save.unlockedSkins.includes(s.id);
         const active = save.equippedSkin === s.id;
         return `
           <div class="shop-card">
+            <div class="swatch-row">
+              <span class="swatch" style="background:${s.jerseyPrimary}" title="Jersey"></span>
+              <span class="swatch" style="background:${s.jerseySecondary}" title="Accent"></span>
+              <span class="swatch" style="background:${s.shortsColor}" title="Shorts"></span>
+              <span class="swatch" style="background:${s.bootColor}" title="Boots"></span>
+            </div>
             <h4>${s.name} #${s.number}</h4>
             <p>${s.celebrationName}</p>
             <button class="btn ${active ? 'active' : ''}" data-buy-skin="${s.id}">
@@ -453,6 +485,28 @@ export class HudController {
           this.renderShop();
         });
       });
+    } else {
+      const st = save.stats;
+      const acc = st.shots > 0 ? `${Math.round((st.goals / st.shots) * 100)}%` : '0%';
+      const rows = [
+        ['Goals Scored', st.goals],
+        ['Shots Taken', st.shots],
+        ['Shot Accuracy', acc],
+        ['Top Bins', st.topBins],
+        ['Ankle Breakers', st.ankleBreakers],
+        ['Best Streak', st.bestStreak],
+        ['Max Shot Speed', `${st.maxShotKmh} km/h`],
+        ['Saves Against', st.savesAgainst],
+      ];
+      this.shopGrid.innerHTML = rows
+        .map(
+          ([label, val]) => `
+          <div class="shop-card">
+            <p>${label}</p>
+            <div class="stat-value">${val}</div>
+          </div>`
+        )
+        .join('');
     }
   }
 
